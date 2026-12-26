@@ -46,6 +46,12 @@ def find_inputs(inp):
     pptx = sorted(glob.glob(os.path.join(inp, "**", "*.pptx"), recursive=True))
     pdfs = sorted(glob.glob(os.path.join(inp, "**", "*.pdf"), recursive=True))
     jsons = sorted(glob.glob(os.path.join(inp, "**", "*.json"), recursive=True))
+    # 散装材料(非 PDF 文本)
+    materials = []
+    for ext in ("*.txt", "*.md", "*.csv"):
+        materials += sorted(glob.glob(os.path.join(inp, "**", ext), recursive=True))
+    materials = [m for m in materials
+                 if not os.path.basename(m).lower().startswith(("case", "material.json", "workorder"))]
     case_file = pick_file([os.path.join(inp, "case.json")] +
                           [j for j in jsons if j.lower().endswith("case.json")] +
                           [j for j in jsons if "/case.json" in j.replace("\\", "/")])
@@ -60,7 +66,8 @@ def find_inputs(inp):
     if deck is None and template is None and len(pptx) == 1:
         template = pptx[0]
     return {"case": case_file, "material": material_file, "workorder": wo_file,
-            "template": template, "deck": deck, "pdfs": pdfs, "other_pptx": pptx}
+            "template": template, "deck": deck, "pdfs": pdfs, "other_pptx": pptx,
+            "materials": materials}
 
 
 def probe_case(case_file, material_file, wo_file):
@@ -754,6 +761,25 @@ def main():
         papers.append(rec)
         logger.log("paper%d parsed: pages=%s captions=%d" %
                    (i, rec.get("pages"), len(rec.get("captions", []))))
+    # 散装材料(txt/md/csv)作为证据源 materialN
+    for i, m in enumerate(found.get("materials") or [], 1):
+        try:
+            with open(m, "r", encoding="utf-8", errors="replace") as f:
+                content = f.read(200000)
+        except Exception as e:
+            logger.log("material %s read failed: %s" % (m, e))
+            continue
+        rec = {"id": "material%d" % i, "path": m, "pages": None,
+               "text_path": None, "bbox_path": None, "page_images": [],
+               "image_files": [], "captions": [],
+               "kind": "material"}
+        txt_path = os.path.join(a.work, "papers", "material%d.txt" % i)
+        with open(txt_path, "w", encoding="utf-8") as f:
+            f.write(content)
+        rec["text_path"] = txt_path
+        rec["compact_path"] = build_compact(rec, a.work)
+        papers.append(rec)
+        logger.log("material%d ingested: %s (%d chars)" % (i, m, len(content)))
 
     template_info = None
     if template:
